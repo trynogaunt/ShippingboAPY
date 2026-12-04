@@ -1,6 +1,7 @@
 from __future__ import annotations
-from shippingboapy.resources.base_resource import Listable
+
 from shippingboapy.models.shipping_method import ShippingMethod
+from shippingboapy.resources.base_resource import Listable
 
 
 class ShippingMethodResource(Listable[ShippingMethod]):

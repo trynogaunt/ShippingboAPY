@@ -12,7 +12,9 @@ class ProductStocksInformations(BaseModel):
     stock_in_refill: int = Field(..., description="The stock that is currently being refilled.")
     stock_in_slots: int = Field(..., description="The stock that is currently in slots.")
     stock_in_transition: int = Field(..., description="The stock that is currently in transition.")
-    theorical_physical_stock: int | None = Field(..., description="The theoretical physical stock for the product. Can be null if the product is stored in a WarehouseSlot. This value is computed from the available stock and the non-shipped orders (stock + non-shipped orders product quantities)")
+    picked_stock_in_preparation: int | None = Field(None, description="Picked stock of the packages in preparation.")
+    picked_stock_waiting_for_restocking: int | None = Field(None, description="Picked stock waiting for restocking.")
+    theoretical_physical_stock: int | None = Field(None, description="The theoretical physical stock for the product. Can be null if the product is stored in a WarehouseSlot. This value is computed from the available stock and the non-shipped orders (stock + non-shipped orders product quantities)")
 
     model_config = {
         "extra": "allow",

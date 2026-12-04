@@ -1,65 +1,49 @@
-import pytest
 from shippingboapy.models.address import Address, AddressCreate, AddressUpdate
+from tests.helpers import API_URL, body
 
-@pytest.mark.asyncio
-async def test_list_addresses(mock_client):
-    addresses = await mock_client.address.list()
-    
-    assert isinstance(addresses, list)
-    for address in addresses:
-        assert isinstance(address, Address)
+ADDRESS = {"id": 1, "city": "Strasbourg", "country": "FR", "firstname": "Jean", "lastname": "Dupont"}
 
-@pytest.mark.asyncio
-async def test_get_address(mock_client):
-    address = await mock_client.address.get(1)
 
-    assert address is not None
+async def test_list_addresses(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/addresses", json={"addresses": [ADDRESS]})
+
+    addresses = await client.addresses.list()
+
+    assert [a.id for a in addresses] == [1]
+    assert isinstance(addresses[0], Address)
+
+
+async def test_get_address(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/addresses/1", json={"address": ADDRESS})
+
+    address = await client.addresses.get(1)
+
     assert isinstance(address, Address)
+    assert address.city == "Strasbourg"
 
-@pytest.mark.asyncio
-async def test_create_address(mock_client):
-    address_test = {
-        "apartement_number": "12B",
-        "building": "Résidence Les Lilas",
-        "city": "Strasbourg",
-        "civility": "M.",
-        "company_name": "Acme Logistics SARL",
-        "country": "FR",
-        "email": "jean.dupont@example.com",
-        "eori_importer": "FR123456789012345",
-        "firstname": "Jean",
-        "fullname": "Jean Dupont",
-        "instructions": "Sonner à l'interphone, code 4829A",
-        "lastname": "Dupont",
-        "phone1": "+33388123456",
-        "phone2": "+33612345678",
-        "place_name": "Entrée principale",
-        "state": "Grand Est",
-        "street1": "15 rue du Faubourg National",
-        "street2": "Bâtiment C",
-        "street3": None,
-        "street4": "3ème étage",
-        "vat_importer": "FR12345678901",
-        "zip": "67000",
-    }
-    address_create = AddressCreate(**address_test)
-    new_address = await mock_client.address.create(address_create)
 
-    assert new_address is not None
-    assert isinstance(new_address, Address)
+async def test_create_address(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/addresses", json={"address": ADDRESS})
 
-@pytest.mark.asyncio
-async def test_update_address(mock_client):
-    address_test = {
-        "apartement_number": "12B",
-        "building": "Résidence Les Lilas",
-        "city": "Strasbourg",
-        "civility": "M.",
-        "company_name": "Acme Logistics SARL",
-        "country": "FR",
-        "email": ""
-    }
-    address_update = AddressUpdate(**address_test)
-    updated_address = await mock_client.address.update(1, address_update)
-    assert updated_address is not None
-    assert isinstance(updated_address, Address)
+    address = await client.addresses.create(AddressCreate(city="Strasbourg", country="FR", firstname="Jean"))
+
+    assert address.id == 1
+    sent = body(httpx_mock.get_request())
+    assert sent["city"] == "Strasbourg"
+    assert sent["country"] == "FR"
+    assert sent["firstname"] == "Jean"
+
+
+async def test_update_address(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/addresses/1", json={"address": {**ADDRESS, "city": "Metz"}})
+
+    address = await client.addresses.update(1, AddressUpdate(city="Metz", country="FR"))
+
+    assert address.city == "Metz"
+    assert body(httpx_mock.get_request())["city"] == "Metz"
+
+
+async def test_delete_address(httpx_mock, client):
+    httpx_mock.add_response(method="DELETE", url=f"{API_URL}/addresses/1", status_code=204)
+
+    await client.addresses.delete(1)

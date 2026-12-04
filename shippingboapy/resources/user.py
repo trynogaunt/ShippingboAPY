@@ -1,13 +1,10 @@
 from __future__ import annotations
-from shippingboapy.resources.base_resource import Gettable, Listable
+
 from shippingboapy.models.user import User
+from shippingboapy.resources.base_resource import Gettable, Listable
 
 
 class UserResource(Gettable[User], Listable[User]):
-    """
-    Resource class for interacting with the User API endpoints.
-    Provides methods to retrieve user information and list users.
-    Unusable without Config role, this role isn't documented in the API.
-    """
+    """Users. Requires the Config role, which the API documentation does not describe."""
     _path = "users"
     _model = User

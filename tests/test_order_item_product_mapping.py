@@ -1,34 +1,44 @@
-import pytest
+from shippingboapy.models.filter import Filter, Operator
 from shippingboapy.models.order_item_product_mapping import OrderItemProductMapping, OrderItemProductMappingCreate
+from tests.helpers import API_URL, api, body
 
-@pytest.mark.asyncio
-async def test_create_order_item_product_mapping(mock_client):
-    order_item_product_mapping_create = OrderItemProductMappingCreate(
-        matched_quantity=str(10),
-        order_item_field="name",
-        order_item_value="Test Item",
-        product_field="sku",
-        product_value="TEST-SKU-001"
+MAPPING = {
+    "id": 6,
+    "matched_quantity": "1",
+    "order_item_field": "product_ref",
+    "order_item_value": "AMZ-SKU",
+    "product_field": "id",
+    "product_value": "77",
+}
+
+
+async def test_create(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/order_item_product_mappings", json={"order_item_product_mapping": MAPPING})
+    data = {k: v for k, v in MAPPING.items() if k != "id"}
+
+    mapping = await client.order_item_product_mappings.create(OrderItemProductMappingCreate(**data))
+
+    assert isinstance(mapping, OrderItemProductMapping)
+    assert body(httpx_mock.get_request()) == data
+
+
+async def test_get(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/order_item_product_mappings/6", json={"order_item_product_mapping": MAPPING})
+
+    assert (await client.order_item_product_mappings.get(6)).product_value == "77"
+
+
+async def test_list(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=api("order_item_product_mappings"), json={"order_item_product_mappings": [MAPPING]})
+
+    mappings = await client.order_item_product_mappings.list(
+        search=[Filter(field="order_item_value", operator=Operator.EQUALS, value="AMZ-SKU")]
     )
-    order_item_product_mapping = await mock_client.order_item_product_mappings.create(order_item_product_mapping_create)
-    assert order_item_product_mapping is not None
-    assert isinstance(order_item_product_mapping, OrderItemProductMapping)
 
-@pytest.mark.asyncio
-async def test_get_order_item_product_mapping(mock_client):
-    order_item_product_mapping_id = 123
-    order_item_product_mapping = await mock_client.order_item_product_mappings.get(order_item_product_mapping_id)
-    assert order_item_product_mapping is not None
-    assert isinstance(order_item_product_mapping, OrderItemProductMapping)
+    assert [m.id for m in mappings] == [6]
 
-@pytest.mark.asyncio
-async def test_list_order_item_product_mappings(mock_client):
-    order_item_product_mappings = await mock_client.order_item_product_mappings.list()
-    assert isinstance(order_item_product_mappings, list)
-    for mapping in order_item_product_mappings:
-        assert isinstance(mapping, OrderItemProductMapping)
 
-@pytest.mark.asyncio
-async def test_delete_order_item_product_mapping(mock_client):
-    result = await mock_client.order_item_product_mappings.delete()
-    assert result is True
+async def test_delete(httpx_mock, client):
+    httpx_mock.add_response(method="DELETE", url=f"{API_URL}/order_item_product_mappings/6", status_code=204)
+
+    await client.order_item_product_mappings.delete(6)

@@ -1,5 +1,4 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Any
 
 class ReservationItem(BaseModel):
     consumed_quantity: int = Field(0, alias="consumed_quantity", description="The quantity of the item that has been consumed.")

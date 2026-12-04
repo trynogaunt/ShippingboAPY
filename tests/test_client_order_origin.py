@@ -1,19 +1,16 @@
-import pytest
 from shippingboapy.models.client_order_origin import ClientOrderOrigin, ClientOrderOriginCreate
+from tests.helpers import API_URL, body
 
-@pytest.mark.asyncio
-async def test_create_client_order_origin(mock_client):
-    client_order_origin_create = ClientOrderOriginCreate(
-        display_name="Test Origin",
-        name="Test Origin Name"
+
+async def test_create_client_order_origin(httpx_mock, client):
+    httpx_mock.add_response(
+        method="POST",
+        url=f"{API_URL}/client_order_origins",
+        json={"client_order_origin": {"id": 4, "display_name": "Hexagon", "name": "hexagon", "from": "API"}},
     )
-    
-    client_order_origin = await mock_client.client_order_origin.create(client_order_origin_create)
-    
-    assert client_order_origin is not None
-    assert isinstance(client_order_origin, ClientOrderOrigin)
-    assert isinstance(client_order_origin.id, int)
-    assert isinstance(client_order_origin.created_at, str)
-    assert isinstance(client_order_origin.updated_at, str)
-    assert isinstance(client_order_origin.display_name, str)
-    assert isinstance(client_order_origin.name, str)
+
+    origin = await client.client_order_origins.create(ClientOrderOriginCreate(display_name="Hexagon", name="hexagon"))
+
+    assert isinstance(origin, ClientOrderOrigin)
+    assert origin.id == 4
+    assert body(httpx_mock.get_request()) == {"display_name": "Hexagon", "from": "API", "name": "hexagon"}

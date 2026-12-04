@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Any
+from typing import Optional
 
 class ProductStockVariation(BaseModel):
     batch_number: Optional[str] = Field(None, alias="batch_number", description="The batch number associated with the product stock variation item.")

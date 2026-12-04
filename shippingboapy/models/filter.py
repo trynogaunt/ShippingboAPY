@@ -21,7 +21,7 @@ class Filter(BaseModel):
     field: str
     operator: Operator
     value: Any
-    _ARRAY_FIELDS: ClassVar[list[str]] = ["updated_at", "created_at", "shipped_at", "delivered_at", "reason"]
+    _ARRAY_FIELDS: ClassVar[list[str]] = ["updated_at", "created_at", "shipped_at", "delivered_at", "origin_created_at", "reason", "state"]
     _JOIN_FIELDS: ClassVar[dict[str, str]] = {}  # vide par défaut : pas de jointure
 
     def to_params(self) -> str:
@@ -33,4 +33,4 @@ class Filter(BaseModel):
         return key
 
 class ProductVariationStockFilter(Filter):
-    _JOIN_FIELDS: ClassVar[dict[str, str]] = {"ean13": "products", "title": "product", "user_ref": "product"}
+    _JOIN_FIELDS: ClassVar[dict[str, str]] = {"ean13": "products", "title": "products", "user_ref": "products"}

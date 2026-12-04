@@ -1,121 +1,210 @@
-import pytest
-from shippingboapy.models.order import Order, OrderSummary, OrderCreate, OrderItemCreate, OrderDetails, OrderItemUpdate
+from datetime import datetime, timezone
 
-@pytest.mark.asyncio
-@pytest.mark.xfail(reason="Somes datetime fields are currently returned as strings instead of datetime objects. This test will be updated once the API behavior is clarified.")
-async def test_get_order(mock_client):
-    order = await mock_client.orders.get(order_id=123, headers={"Prefer": "code=200, dynamic=false"})
-    assert order is not None
-    assert isinstance(order, Order)
-    assert order.id is not None
-    assert isinstance(order.id, int)
+from shippingboapy.models.filter import Filter, Operator
+from shippingboapy.models.order import (
+    ArchivedOrder,
+    Order,
+    OrderCreate,
+    OrderItemCreate,
+    OrderItemUpdate,
+    OrderSummary,
+    OrderUpdate,
+    Suborder,
+    SuborderItem,
+    SuborderSplit,
+)
+from tests.helpers import API_URL, api, body
 
-@pytest.mark.asyncio
-async def test_list_orders(mock_client):
-    orders = await mock_client.orders.list(limit=10, offset=0, search=[('origin_ref', 'eq', '123'), ('shipped_at', 'eq', '2023-01-01')], headers={"Prefer": "code=200, dynamic=false"})
-    assert orders is not None
-    assert isinstance(orders, list)
-    assert len(orders) > 0
-    for order in orders:
-        assert isinstance(order, OrderSummary)
-        assert order.id is not None
-        assert isinstance(order.id, int)
-        
-@pytest.mark.asyncio
-async def test_create_order(mock_client):
-    order_create = OrderCreate(
-        origin_ref="test_order_001",
-        shipping_address_id=123,
-        origin="test",
-        origin_created_at="2023-01-01T12:00:00Z",
-        source="Test_source",
-        source_ref="test_source_ref",
-        order_items_attributes=[
-            OrderItemCreate(        
-                price_tax_included_cents = 1000,
-                price_tax_included_currency = "EUR",
-                product_ean="1234567890123",
-                product_ref=None,
-                product_source=None,
-                product_source_ref=None,
-                quantity=None,
-                source=None,
-                source_ref=None,
-                tax_cents=None,
-                tax_currency=None,
-                title=None,
-                computed_prices=None,
-                additional_content= {}
-            )
-            ]
-       
+ORDER = {
+    "id": 123,
+    "origin_ref": "AMZ-1",
+    "source": "Amazon",
+    "source_ref": "402-1",
+    "state": "to_be_prepared",
+    "created_at": "2024-05-01T10:00:00Z",
+    "updated_at": "2024-05-01T10:05:00Z",
+    "origin": "Amazon",
+    "total_price_cents": 2490,
+    "order_items": [
+        {
+            "id": 9,
+            "product_ref": "SKU-1",
+            "product_ean": "3700000000001",
+            "title": "Widget",
+            "quantity": 2,
+            "price_tax_included_cents": 1245,
+        }
+    ],
+    "mapped_products": [
+        {"id": 5, "order_item_id": 9, "product_id": 77, "quantity": 2, "product_user_ref": "SKU-1"}
+    ],
+}
+
+
+def order_create() -> OrderCreate:
+    return OrderCreate(
+        origin="Hexagon",
+        origin_ref="HX-1",
+        origin_created_at=datetime(2024, 5, 1, 10, 0, tzinfo=timezone.utc),
+        shipping_address_id=42,
+        source="Hexagon",
+        source_ref="HX-1",
+        order_items_attributes=[OrderItemCreate(title="Widget", quantity=1, price_tax_included_cents=1000)],
     )
-    
-    order = await mock_client.orders.create(order_create, headers={"Prefer": "code=200, dynamic=true"})
-    assert order is not None
-    assert isinstance(order, OrderCreate)
-    assert order.id is not None
-    assert isinstance(order.id, int)
 
-@pytest.mark.asyncio
-async def test_update_order(mock_client):
 
-    updated_order = await mock_client.orders.update(order_id=123, state="updated", headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert updated_order is not None
-    assert isinstance(updated_order, OrderSummary)
-    assert isinstance(updated_order.id, int)
-    assert isinstance(updated_order.state, str)
+async def test_get_order(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/123", json={"order": ORDER})
 
-@pytest.mark.asyncio
-async def test_recompute_mapped_products(mock_client):
+    order = await client.orders.get(123)
 
-    recomputed_order = await mock_client.orders.recompute_mapped_products(order_id=123, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert recomputed_order is not None
-    assert isinstance(recomputed_order, OrderSummary)
-    assert isinstance(recomputed_order.id, int)
+    assert isinstance(order, Order)
+    assert order.id == 123
+    assert order.state == "to_be_prepared"
+    assert order.created_at == datetime(2024, 5, 1, 10, 0, tzinfo=timezone.utc)
+    assert order.order_items is not None and order.order_items[0].quantity == 2
+    assert order.mapped_products is not None and order.mapped_products[0].product_id == 77
 
-@pytest.mark.asyncio
-async def test_remove_from_run(mock_client):
 
-    updated_order = await mock_client.orders.remove_from_run(order_id=123, destination_state="updated", headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert updated_order is not None
-    assert isinstance(updated_order, OrderSummary)
-    assert isinstance(updated_order.id, int)
-    assert isinstance(updated_order.state, str)
+async def test_get_order_reads_item_sku(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/123", json={"order": ORDER})
 
-@pytest.mark.asyncio
-async def test_redispatch(mock_client):
- 
-    result = await mock_client.orders.redispatch(order_id=123, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert result is True or result is False
-    assert isinstance(result, bool)
-    
-@pytest.mark.asyncio
-@pytest.mark.xfail(reason="Need API behavior clarification")
-async def test_split_order(mock_client):
+    order = await client.orders.get(123)
 
-    split_order = await mock_client.orders.split(order_id=123, split_items=[{"order_item_id": 456, "quantity": 1}], headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert split_order is not None
-    assert isinstance(split_order, OrderDetails)
-    assert isinstance(split_order.id, int)
-    
-@pytest.mark.asyncio
-async def test_update_order_item(mock_client):
+    assert order.order_items is not None
+    assert order.order_items[0].product_ref == "SKU-1"
 
-    updated_order = await mock_client.orders.update_order_item(order_id=123, 
-                                                               order_items=[
-                                                                   OrderItemUpdate(id=456, 
-                                                                                   product_ean="1234567890123"),
-                                                                   OrderItemUpdate(id=789,
-                                                                                   title="Updated Item Title")
-                                                                   ], 
-                                                                headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert updated_order is not None
-    assert isinstance(updated_order, OrderSummary)
-    assert isinstance(updated_order.id, int)
+
+async def test_list_orders(httpx_mock, client):
+    httpx_mock.add_response(
+        method="GET",
+        url=api("orders"),
+        json={"orders": [{"id": 1, "state": "shipped"}, {"id": 2, "archived": True}]},
+    )
+
+    orders = await client.orders.list(limit=10, offset=20, sort=[("created_at", "desc")])
+
+    assert isinstance(orders[0], OrderSummary)
+    assert isinstance(orders[1], ArchivedOrder)
+    params = httpx_mock.get_request().url.params
+    assert params["limit"] == "10"
+    assert params["offset"] == "20"
+    assert params["sort[created_at]"] == "desc"
+
+
+async def test_list_orders_with_filters(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=api("orders"), json={"orders": []})
+
+    await client.orders.list(
+        search=[
+            Filter(field="origin_ref", operator=Operator.EQUALS, value="AMZ-1"),
+            Filter(field="updated_at", operator=Operator.GREATER_OR_EQUALS, value="2024-05-01"),
+        ]
+    )
+
+    params = httpx_mock.get_request().url.params
+    assert params["search[origin_ref__eq]"] == "AMZ-1"
+    assert params["search[updated_at__gte][]"] == "2024-05-01"
+
+
+async def test_list_orders_with_in_filter(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=api("orders"), json={"orders": []})
+
+    await client.orders.list(search=[Filter(field="state", operator=Operator.AMONG, value=["shipped", "closed"])])
+
+    assert httpx_mock.get_request().url.params.get_list("search[state__in][]") == ["shipped", "closed"]
+
+
+async def test_create_order(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders", json={"order": ORDER})
+
+    order = await client.orders.create(order_create())
+
+    assert isinstance(order, Order)
+    sent = body(httpx_mock.get_request())
+    assert sent["origin_ref"] == "HX-1"
+    assert sent["origin_created_at"] == "2024-05-01T10:00:00Z"
+    assert sent["shipping_address_id"] == 42
+    assert sent["order_items_attributes"] == [{"title": "Widget", "quantity": 1, "price_tax_included_cents": 1000}]
+
+
+async def test_create_order_from_dict(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders", json={"order": ORDER})
+
+    await client.orders.create(order_create().model_dump(by_alias=True, exclude_none=True, mode="json"))
+
+    assert "archived" not in body(httpx_mock.get_request())
+
+
+async def test_update_order(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/orders/123", json={"order": {**ORDER, "state": "closed"}})
+
+    order = await client.orders.update(123, OrderUpdate(state="closed"))
+
+    assert body(httpx_mock.get_request()) == {"state": "closed"}
+    assert isinstance(order, Order)
+    assert order.state == "closed"
+
+
+async def test_update_order_from_dict(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/orders/123", json={"order": ORDER})
+
+    await client.orders.update(123, {"state": "closed"})
+
+    assert body(httpx_mock.get_request()) == {"state": "closed"}
+
+
+async def test_recompute_mapped_products(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/recompute_mapped_products", json={"order": ORDER})
+
+    assert isinstance(await client.orders.recompute(123), Order)
+
+
+async def test_remove_from_run(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/remove_from_run", json={"order": ORDER})
+
+    assert isinstance(await client.orders.remove_from_run(123), Order)
+
+
+async def test_redispatch(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/retry_order_dispatch", json={})
+
+    assert await client.orders.redispatch(123) is None
+
+
+async def test_split(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/split_suborder", json={})
+    split = SuborderSplit(numberOfTheItem=SuborderItem(item_id=9, product_id=77, quantity=1, sku="SKU-1", title="Widget"))
+
+    await client.orders.split(123, split)
+
+    assert body(httpx_mock.get_request())["numberOfTheItem"]["item_id"] == 9
+
+
+async def test_get_suborders(httpx_mock, client):
+    httpx_mock.add_response(
+        method="GET",
+        url=f"{API_URL}/orders/123/suborders",
+        json={"orders": [{"id": 1, "state": "to_be_prepared", "total_quantity": 2}]},
+    )
+
+    suborders = await client.orders.get_suborders(123)
+
+    assert suborders == [Suborder(id=1, state="to_be_prepared", total_quantity=2)]
+
+
+async def test_update_order_items(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/orders/123/update_order_items", json={"order": ORDER})
+
+    await client.orders.update_order_items(123, [OrderItemUpdate(id=9, quantity=3), {"id": 10, "quantity": 1}])
+
+    assert body(httpx_mock.get_request()) == {"order_items": [{"id": 9, "quantity": 3}, {"id": 10, "quantity": 1}]}
+
+
+async def test_add_order_item(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/add_order_item", json={"order": ORDER})
+
+    order = await client.orders.add_order_item(123, {"id": 11, "title": "Extra", "quantity": 1})
+
+    assert isinstance(order, Order)
+    assert body(httpx_mock.get_request()) == {"id": 11, "title": "Extra", "quantity": 1}

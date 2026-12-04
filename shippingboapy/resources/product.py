@@ -1,77 +1,29 @@
 from __future__ import annotations
-from typing import Optional, cast, Literal
-from shippingboapy.models.filter import Filter
-from shippingboapy.resources.base_resource import Gettable, Updatable, Creatable, Deletable
-from shippingboapy.models.product import Product, ProductCreate, ProductStocksInformations
 
-class ProductResource(Gettable[Product], Updatable[Product, Product], Creatable[ProductCreate, Product], Deletable):
+from typing import Literal
+
+from shippingboapy.models.product import Product, ProductCreate, ProductStocksInformations, ProductUpdateId, ProductUpdateKey
+from shippingboapy.resources.base_resource import Creatable, Deletable, Gettable, Listable, Updatable
+
+
+class ProductResource(Gettable[Product], Listable[Product], Creatable[ProductCreate, Product], Updatable[ProductUpdateId, Product], Deletable):
+    """Products. ``list()`` also takes ``is_pack=True/False``."""
     _path = "products"
     _model = Product
- 
-    async def list(self, limit: str = 50, offset: str = 0, is_pack: str = None, search: Optional[list[Filter]] = None) -> list[Product]:
-        """
-        List all products with optional filtering.
+    _create_model = ProductCreate
+    _update_model = ProductUpdateId
+
+    async def get_product_stocks(self, product_id: int | str, product_logistic_unit_id: int | None = None) -> ProductStocksInformations:
+        """Stock information of a product (GET /product_stocks/{id})."""
+        params = {"product_logistic_unit_id": product_logistic_unit_id} if product_logistic_unit_id is not None else None
+        return await self._get_one(f"product_stocks/{product_id}", params=params, model=ProductStocksInformations)
+
+    async def update_by_key(self, key: Literal["user_ref", "ean13"], value: str, physical_stock: int | None = None, stock: int | None = None) -> Product:
+        """Update the stock of a product found by SKU (user_ref) or EAN13.
 
         Args:
-            search (list[Filter], optional): A list of Filter objects representing the search criteria.
-
-        Returns:
-            list[Product]: A list of products that match the search criteria.
+            physical_stock: New physical stock; the available stock is recomputed with the orders reserving stock.
+            stock: New stock.
         """
-
-        params = {"limit": limit, "offset": offset, "is_pack": is_pack}
-        
-        if search is not None:
-            for filter_obj in search:
-                key = f"search{filter_obj.to_params()}"
-                params[key] = str(filter_obj.value)
-
-        response = await self.client._request("GET", self._path, params=params)
-        
-        if response is None:
-            return []
-        
-        response = self._unwrap(response)
-
-
-
-        return [cast(Product, self._model.model_validate(item)) for item in response]
-    
-    async def get_product_stocks(self, product_id: int | str) -> dict:
-        """
-        Get the stock information for a specific product.
-
-        Args:
-            product_id (int | str): The ID of the product.
-
-        Returns:
-            dict: The stock information for the specified product.
-        """
-        response = await self.client._request("GET", f"{self._path}/product_stocks/{product_id}")
-
-        if response is None:
-            return {}
-
-        response = self._unwrap(response)
-
-        return cast(ProductStocksInformations, self._model.model_validate(response))
-    
-    async def update_by_key(self, key: Literal["user_ref", "ean13"], value: str, physical_stock: int = None, stock: int = None) -> Product:
-        """
-        Update a product by its key.
-
-        Args:
-            key (Literal["user_ref", "ean13"]): The key of the product to update.
-            value (str): The value of the key to identify the product.
-
-        Returns:
-            Product: The updated product.
-        """
-        response = await self.client._request("PATCH", f"{self._path}/{key}/{value}")
-
-        if response is None:
-            raise ValueError(f"Product with key {key} and value {value} not found or could not be updated.")
-        
-        response = self._unwrap(response)
-
-        return cast(Product, self._model.model_validate(response))
+        body = ProductUpdateKey(physical_stock=physical_stock, stock=stock)
+        return await self._send("PATCH", f"{self._path}/{key}/{value}", body)

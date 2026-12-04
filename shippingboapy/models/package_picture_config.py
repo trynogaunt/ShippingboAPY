@@ -1,5 +1,4 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Any
 
 class PackagePictureConfig(BaseModel):
     id: str = Field(..., alias="id", description="The unique identifier of the package picture configuration.")

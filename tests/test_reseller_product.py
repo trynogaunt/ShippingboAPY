@@ -1,60 +1,60 @@
 import pytest
-from shippingboapy.models.reseller_product import ResellerProduct
 
-@pytest.mark.asyncio
-async def test_list_reseller_products(mock_client):
-    search_filters = [("product_id", "eq", 1)]
-    reseller_products = await mock_client.reseller_product.list(search=search_filters)
-    assert isinstance(reseller_products, list)
-    for reseller_product in reseller_products:
-        assert isinstance(reseller_product, ResellerProduct)
-        assert hasattr(reseller_product, "id")
-        assert hasattr(reseller_product, "reseller_id")
-        assert hasattr(reseller_product, "product_id")
-        assert hasattr(reseller_product, "reseller_ref")
-        assert hasattr(reseller_product, "active")
-        assert hasattr(reseller_product, "available_stock")
-        assert hasattr(reseller_product, "physical_stock")
+from shippingboapy.models.reseller_product import ResellerProduct, ResellerProductCreate, ResellerProductUpdate
+from tests.helpers import API_URL, api, body
 
-@pytest.mark.asyncio
-async def test_get_reseller_product(mock_client):
-    # Assuming there's a reseller product with ID 1 for testing purposes
-    reseller_product_id = 1
-    reseller_product = await mock_client.reseller_product.get(reseller_product_id)
-    assert isinstance(reseller_product, ResellerProduct)
-    assert hasattr(reseller_product, "id")
-    assert hasattr(reseller_product, "reseller_id")
-    assert hasattr(reseller_product, "product_id")
-    assert hasattr(reseller_product, "reseller_ref")
-    assert hasattr(reseller_product, "active")
-    assert hasattr(reseller_product, "available_stock")
-    assert hasattr(reseller_product, "physical_stock")
+ITEM = {
+    "id": 3,
+    "reseller_id": 1,
+    "product_id": 77,
+    "reseller_ref": "AMZ-SKU",
+    "active": True,
+    "available_stock": 10,
+    "physical_stock": 12,
+}
 
-@pytest.mark.asyncio
-async def test_create_reseller_product(mock_client):
-    new_reseller_product = ResellerProduct(
-        id=123,
-        reseller_id=1,
-        product_id=456,
-        reseller_ref="REF123",
-        active=True,
-        available_stock=100,
-        physical_stock=50
-    )
-    created_reseller_product = await mock_client.reseller_product.create(new_reseller_product)
-    assert isinstance(created_reseller_product, ResellerProduct)
 
-@pytest.mark.asyncio
-async def test_update_reseller_product(mock_client):
-    reseller_product_id = 123  # Assuming this ID exists for testing purposes
-    updated_reseller_product = ResellerProduct(
-        id=reseller_product_id,
-        reseller_id=1,
-        product_id=456,
-        reseller_ref="REF123_UPDATED",
-        active=False,
-        available_stock=80,
-        physical_stock=40
-    )
-    updated_product = await mock_client.reseller_product.update(reseller_product_id, updated_reseller_product)
-    assert isinstance(updated_product, ResellerProduct)
+async def test_get(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/reseller_products/3", json={"reseller_product": ITEM})
+
+    assert await client.reseller_products.get(3) == ResellerProduct(**ITEM)
+
+
+async def test_list(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=api("reseller_products"), json={"reseller_products": [ITEM]})
+
+    items = await client.reseller_products.list(search=[("product_id", "eq", 77)])
+
+    assert [i.id for i in items] == [3]
+    assert httpx_mock.get_request().url.params["search[product_id__eq]"] == "77"
+
+
+async def test_list_requires_product_id(client):
+    with pytest.raises(ValueError, match="product_id"):
+        await client.reseller_products.list(search=[("reseller_id", "eq", 1)])
+
+
+async def test_list_with_in_filter(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=api("reseller_products"), json={"reseller_products": []})
+
+    await client.reseller_products.list(search=[("product_id", "eq", 77), ("reseller_id", "in", [1, 2])])
+
+    assert httpx_mock.get_request().url.params.get_list("search[reseller_id__in][]") == ["1", "2"]
+
+
+async def test_create(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/reseller_products", json={"reseller_product": ITEM})
+
+    created = await client.reseller_products.create(ResellerProductCreate(reseller_id=1, product_id=77, reseller_ref="AMZ-SKU"))
+
+    assert created.id == 3
+    assert body(httpx_mock.get_request()) == {"reseller_id": 1, "product_id": 77, "reseller_ref": "AMZ-SKU"}
+
+
+async def test_update(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/reseller_products/3", json={"reseller_product": {**ITEM, "active": False}})
+
+    updated = await client.reseller_products.update(3, ResellerProductUpdate(active=False))
+
+    assert updated.active is False
+    assert body(httpx_mock.get_request()) == {"active": False}

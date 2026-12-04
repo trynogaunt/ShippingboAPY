@@ -10,7 +10,7 @@ Thank you for your interest in contributing! This document covers everything you
 - [Project Structure](#project-structure)
 - [Adding a Resource](#adding-a-resource)
 - [Models](#models)
-- [Integration Tests](#integration-tests)
+- [Tests](#tests)
 - [Code Style](#code-style)
 - [Known Limitations](#known-limitations)
 - [Submitting a Pull Request](#submitting-a-pull-request)
@@ -34,14 +34,18 @@ pre-commit install
 
 ```txt
 shippingboapy/
-├── client.py          # Core Client class, _request(), OAuth handling
-├── auth.py            # Token management (get_token, TokenData)
-├── config.py          # Settings via pydantic-settings
-├── exceptions.py      # ShippingBoError hierarchy
+├── client.py          # Client: requests, retries, OAuth token lifecycle
+├── auth.py            # OAuth calls (token, refresh, token information)
+├── config.py          # ShippingBoConfig (explicit values only)
+├── exceptions.py      # ShippingboAPYException hierarchy
 ├── models/            # Pydantic v2 models, one file per resource
-└── resources/         # Resource classes, one file per resource
+└── resources/
+    ├── base_resource.py  # Mixins (Gettable, Listable, Creatable...) and helpers
+    └── ...               # Resource classes, one file per resource
 tests/
-└── ...                # Integration tests against Stoplight mock server
+├── conftest.py        # Fixtures (client with mocked HTTP)
+├── helpers.py         # URLs, body(), token_payload(), known_bug()
+└── ...                # One file per resource, no network access
 ```
 
 ---
@@ -59,7 +63,7 @@ from pydantic import BaseModel, ConfigDict
 
 class MyResource(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="allow",
         validate_assignment=True,
         populate_by_name=True,
     )
@@ -68,62 +72,70 @@ class MyResource(BaseModel):
     name: str | None = None
 ```
 
+Read models use `extra="allow"`: the API adds fields over time and the SDK must not break on them.
+
 Follow this naming convention:
 
 | Model | Purpose |
 | --- | --- |
 | `MyResource` | Full response model (GET by id) |
-| `MyResourceSummary` | List response model (GET list) |
+| `MyResourceSummary` | List response model (GET list), when it differs |
 | `MyResourceCreate` | POST payload |
-| `MyResourceUpdateById` | PATCH payload (by id) |
-| `MyResourceUpdateByKey` | PATCH payload (by key/value) |
+| `MyResourceUpdate` | PATCH payload |
 
-Only create the models you actually need — not all resources have every variant.
+Only create the models you actually need, not all resources have every variant.
 
 ### 2. Create the resource - `shippingboapy/resources/<resource>.py`
 
+Declare the path and the models, and pick the mixins matching the verbs the API allows:
+
 ```python
 from __future__ import annotations
-from typing import TYPE_CHECKING
-from shippingboapy.models.my_resource import MyResource, MyResourceCreate
 
-if TYPE_CHECKING:
-    from shippingboapy.client import Client
+from shippingboapy.models.my_resource import MyResource, MyResourceCreate, MyResourceUpdate
+from shippingboapy.resources.base_resource import Creatable, Deletable, Gettable, Listable, Updatable
 
 
-class MyResourceResource:
-    def __init__(self, client: Client):
-        self.client = client
-
-    async def list(self, **kwargs) -> list[MyResource]:
-        data = await self.client._request("GET", "my_resources", **kwargs)
-        if data is None:
-            return []
-        return [MyResource(**item) for item in data.get("my_resources", [])]
-
-    async def get(self, resource_id: int, **kwargs) -> MyResource | None:
-        data = await self.client._request("GET", f"/my_resources/{resource_id}", **kwargs)
-        if data is None:
-            return None
-        return MyResource(**data)
-
-    async def create(self, payload: MyResourceCreate, **kwargs) -> MyResource | None:
-        data = await self.client._request(
-            "POST", "my_resources",
-            json=payload.model_dump(exclude_none=True),
-            **kwargs
-        )
-        if data is None:
-            return None
-        return MyResource(**data)
+class MyResourceResource(
+    Gettable[MyResource],
+    Listable[MyResource],
+    Creatable[MyResourceCreate, MyResource],
+    Updatable[MyResourceUpdate, MyResource],
+    Deletable,
+):
+    _path = "my_resources"
+    _model = MyResource
+    _create_model = MyResourceCreate
+    _update_model = MyResourceUpdate
 ```
 
-Key conventions:
-    - Always check `if data is None` before constructing models.
-    - Return types must include `| None` when the method can return nothing.
-    - Forward references via `TYPE_CHECKING` to avoid circular imports.
+The mixins handle the response envelope (`{"my_resource": ...}`, `{"my_resources": [...]}` or bare), validation, request bodies (`create()` and `update()` accept a model or a dict), search, sort and pagination.
 
-### 3. Register on the Client — `shippingboapy/client.py`
+Optional class attributes:
+
+| Attribute | Use |
+| --- | --- |
+| `_list_model` | Model of list items when it differs from `_model` (can be an annotated union) |
+| `_envelope` / `_list_envelope` | Response keys when they do not follow the path |
+| `_filter_class` | `Filter` subclass, for endpoints searching on joined tables |
+| `_mandatory_filters` | Fields `list()` requires in its search criteria |
+
+### 3. Add custom endpoints
+
+Write them with the helpers of `BaseResource`:
+
+```python
+    async def archive(self, resource_id: int) -> MyResource:
+        return await self._send("POST", f"{self._path}/{resource_id}/archive")
+
+    async def history(self, resource_id: int) -> list[MyEvent]:
+        return await self._get_many(f"{self._path}/{resource_id}/history", model=MyEvent)
+```
+
+- `_get_one(path, params=None, model=None)` and `_get_many(...)`: GET and validate one object or a list.
+- `_send(method, path, data=None, body_model=None, model=None, partial=False)`: send a body (a dict is validated with `body_model`) and validate the response; `model=False` ignores the response.
+
+### 4. Register on the Client - `shippingboapy/client.py`
 
 ```python
 from shippingboapy.resources.my_resource import MyResourceResource
@@ -133,6 +145,8 @@ class Client:
         ...
         self.my_resources = MyResourceResource(self)
 ```
+
+Client attributes are named after the API path, in the plural.
 
 ---
 
@@ -145,30 +159,27 @@ class Client:
 
 ---
 
-## Integration Tests
+## Tests
 
-Tests run against the [Stoplight mock server](https://stoplight.io/mocks/shippingbo/api/757519129).
+Tests never touch the network: HTTP calls are mocked with [pytest-httpx](https://github.com/Colin-b/pytest_httpx), and any request a test did not register makes it fail.
 
 ```bash
+pip install -e ".[dev]"
 pytest
 ```
 
-Place tests in `tests/` following the existing pattern in `tests/conftest.py`.
-
-### Known mock limitations
-
-The Stoplight mock server has known issues on some endpoints. If you encounter a 422 response with `"Request body must be object"` or similar errors that also reproduce directly on the Stoplight UI, this is a mock artifact — **not a bug in your code**.
-
-When this happens:
-
-- Add a comment in your test explaining the mock is broken for that endpoint.
-- Do not skip the test silently, mark it with `pytest.mark.xfail` and a reason.
-
 ```python
-@pytest.mark.xfail(reason="Stoplight mock returns 422 on this endpoint — mock config issue, not an SDK bug")
-async def test_update_by_id():
-    ...
+from tests.helpers import API_URL, body
+
+async def test_archive(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/my_resources/1/archive", json={"my_resource": {"id": 1}})
+
+    resource = await client.my_resources.archive(1)
+
+    assert resource.id == 1
 ```
+
+Base mocked responses on the ShippingBo API reference. When a test documents a known bug, mark it with `known_bug("reason")` from `tests/helpers.py`: a strict xfail, which fails the run once the bug is fixed.
 
 ---
 
@@ -190,8 +201,8 @@ mypy shippingboapy
 
 1. Fork the repo and create a branch: `git checkout -b feat/order-resource`
 2. Follow the conventions above.
-3. Add integration tests for any new endpoint.
-4. Document broken mock endpoints with `xfail` rather than skipping.
+3. Add tests for any new endpoint.
+4. Document known bugs with `known_bug()` rather than skipping.
 5. Open a PR with a clear description of what resource or fix you're adding.
 
 If you're implementing a resource listed in the ShippingBo API spec but haven't covered all its endpoints yet, that's fine partial implementations are welcome as long as what's there is solid.

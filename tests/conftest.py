@@ -1,56 +1,58 @@
-import pytest
+"""Shared fixtures.
+
+No test touches the network: every HTTP call goes through pytest-httpx, which
+fails the test on any request that was not registered with ``httpx_mock``.
+
+Known bugs are kept as ``xfail(strict=True)`` tests whose reason names the
+refactoring lot that fixes them; once fixed they XPASS and fail the run, which
+is the cue to drop the marker.
+"""
 import time
-from unittest.mock import patch
-from shippingboapy.config import ShippingBoConfig
-from shippingboapy.auth import TokenData
+
+import pytest
+
 from shippingboapy.client import Client
-from pypdf import PdfWriter
-import io
-    
-@pytest.fixture
-def mock_config():
-    with patch.dict("os.environ", {
-        "APP_ID": "447",
-        "API_VERSION": "1",
-        "CLIENT_ID": "jZgZZTwwdJXzBTN8btkssqO6UrbZriha5DX0rxdqj14",
-        "CLIENT_SECRET": "vqVUUuChI7UNZ-z0DKdYILr0XY0QbOslD1clDRlBmoAt",
-        "AUTH_URL": "https://stoplight.io/mocks/shippingbo/api/256683485/oauth/token",
-        "API_URL": "https://stoplight.io/mocks/shippingbo/api/757519129",
-        "REDIRECT_URI": "urn:ietf:wg:oauth:2.0:oob",
-        "MAX_RETRIES": "3",
-        "RETRY_BACKOFF_FACTOR": "0.5",
-        "TIMEOUT": "30"
-    }):
-        yield ShippingBoConfig()
+from tests.helpers import (
+    ACCESS_TOKEN,
+    API_VERSION,
+    APP_ID,
+    CLIENT_ID,
+    CLIENT_SECRET,
+    REFRESH_TOKEN,
+)
+
 
 @pytest.fixture
-def mock_token_data():
-    return TokenData(
-        access_token="jZgZZTwwdJXzBTN8btkssqO6UrbZriha5DX0rxdqj14",
-        token_type="Bearer",
-        expires_in=3600,
-        refresh_token="vqVUUuChI7UNZ-z0DKdYILr0XY0QbOslD1clDRlBmoA",
-        scope="",
-        created_at=int(time.time())
-    )
+def credentials() -> dict[str, str]:
+    return {
+        "app_id": APP_ID,
+        "api_version": API_VERSION,
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+    }
+
 
 @pytest.fixture
-def mock_client(mock_config, mock_token_data):
-    client = Client(
-        access_token=mock_token_data.access_token,
-        refresh_token=mock_token_data.refresh_token,
-        app_id=mock_config.app_id,
-        api_version=mock_config.api_version,
-        client_id=mock_config.client_id,
-        client_secret=mock_config.client_secret
-    )
-    yield client
+async def client(credentials: dict[str, str]):
+    """Client with a fresh token of known age: no token/info call is made."""
+    c = Client(access_token=ACCESS_TOKEN, refresh_token=REFRESH_TOKEN, **credentials)
+    assert c.token is not None
+    c.token.created_at = int(time.time())
+    c.token.expires_in = 3600
+    c.set_config(retry_backoff_factor=0, rate_limit_backoff=0)
+    yield c
+    await c.close()
+
 
 @pytest.fixture
-def minimal_pdf() -> bytes:
-    """PDF minimal réellement valide (passe pypdf sans warning)."""
-    writer = PdfWriter()
-    writer.add_blank_page(width=72, height=72)
-    buffer = io.BytesIO()
-    writer.write(buffer)
-    return buffer.getvalue()
+async def fresh_client(credentials: dict[str, str]):
+    """Client as built by the constructor: token of unknown age."""
+    c = Client(access_token=ACCESS_TOKEN, refresh_token=REFRESH_TOKEN, **credentials)
+    c.set_config(retry_backoff_factor=0, rate_limit_backoff=0)
+    yield c
+    await c.close()
+
+
+@pytest.fixture
+def pdf_bytes() -> bytes:
+    return b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
