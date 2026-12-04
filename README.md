@@ -123,6 +123,7 @@ async for product in client.products.iterate(is_pack=False, sort=[("id", "asc")]
     ...
 ```
 
+- `iterate()` takes the same arguments as `list()`, except `limit` and `offset`: `page_size` (1 to 50, default 50) sets how many items each request fetches.
 - Search criteria are `Filter` objects or `(field, operator, value)` tuples. Operators: `eq`, `neq`, `contains`, `ncontains`, `starts_with`, `ends_with`, `in`, `nin`, `exists`, `blank`, `lt`, `lte`, `gt`, `gte`. A list value is sent as a repeated parameter (`("id", "in", [1, 2])`).
 - Other query parameters of an endpoint are passed as keywords (`is_pack=False`).
 - Which fields can be searched depends on the endpoint: see the ShippingBo API reference.
@@ -225,6 +226,19 @@ except WebhookSignatureError:
 if event.object_class == "Order" and not event.deleted:
     order = event.parse_object()   # an Order model
 ```
+
+To check the signature without parsing the body, use `verify_signature()`, which returns a `bool`. `compute_signature()` returns the signature ShippingBo would send for a body, which is handy to sign payloads in tests:
+
+```python
+from shippingboapy import compute_signature, verify_signature
+
+if not verify_signature(raw_body, request.headers.get(SIGNATURE_HEADER), client_secret):
+    ...  # answer 401
+
+signature = compute_signature(b'{"object_class": "Order", "object": {}}', client_secret)
+```
+
+Pass the raw body exactly as received: JSON decoded then re-encoded would not match the signature.
 
 ShippingBo retries a failed delivery (3 times after about 10 minutes, then 9 times after about 6 hours): answer quickly with a `2xx` and process the event afterwards.
 
