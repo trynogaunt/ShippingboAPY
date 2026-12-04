@@ -1,19 +1,14 @@
-import pytest
 from shippingboapy.models.reseller import Reseller
+from tests.helpers import API_URL
 
-@pytest.mark.asyncio
-async def test_list_resellers(mock_client):
-    resellers = await mock_client.reseller.list()
-    assert isinstance(resellers, list)
-    for reseller in resellers:
-        assert isinstance(reseller, Reseller)
-        assert hasattr(reseller, "id")
-        assert hasattr(reseller, "name")
 
-async def test_get_reseller(mock_client):
-    # Assuming there's a reseller with ID 1 for testing purposes
-    reseller_id = 1
-    reseller = await mock_client.reseller.get(reseller_id)
-    assert isinstance(reseller, Reseller)
-    assert hasattr(reseller, "id")
-    assert hasattr(reseller, "name")
+async def test_get_reseller(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/resellers/1", json={"reseller": {"id": 1, "name": "Amazon"}})
+
+    assert await client.resellers.get(1) == Reseller(id=1, name="Amazon")
+
+
+async def test_list_resellers(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/resellers", json={"resellers": [{"id": 1, "name": "Amazon"}]})
+
+    assert await client.resellers.list() == [Reseller(id=1, name="Amazon")]

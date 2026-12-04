@@ -1,6 +1,7 @@
 from __future__ import annotations
-from shippingboapy.resources.base_resource import Gettable, Listable
+
 from shippingboapy.models.reseller import Reseller
+from shippingboapy.resources.base_resource import Gettable, Listable
 
 
 class ResellerResource(Gettable[Reseller], Listable[Reseller]):

@@ -4,12 +4,11 @@
 
 [project]
     name = "shippingboapy"
-    version = "0.1.4"
+    version = "0.2.0"
     requires-python = ">=3.10"
     dependencies = [
         "httpx>=0.28.1",
         "pydantic>=2.12.5",
-        "pydantic-settings>=2.13.5",
     ]
 
     authors = [
@@ -59,6 +58,7 @@
         "pytest",
         "pytest-cov",
         "pytest-asyncio",
+        "pytest-httpx",
         "black",
         "isort",
         "pre-commit",
@@ -71,6 +71,7 @@
 [tool.pytest.ini_options]
     pythonpath = ["."]
     asyncio_mode = "auto"
+    asyncio_default_fixture_loop_scope = "function"
 
 [tool.pyright]
     pythonVersion = "3.10"

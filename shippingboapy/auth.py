@@ -1,10 +1,23 @@
+"""OAuth calls to https://oauth.shippingbo.com (token, token information).
+
+Reference: https://developer.shippingbo.com/docs/api/x0dhn76sky84t-authentication-api
+"""
 from dataclasses import dataclass
-from shippingboapy.config import ShippingBoConfig
-import httpx
-import time
-from shippingboapy.exceptions import BadRequestError, UnauthorizedError, AuthenticationError, TokenRefreshError
-from typing import Callable, Any, Awaitable
 import inspect
+import time
+from typing import Any, Awaitable, Callable
+
+import httpx
+
+from shippingboapy.config import ShippingBoConfig
+from shippingboapy.exceptions import AuthenticationError, BadRequestError, TokenRefreshError, UnauthorizedError
+
+DEFAULT_TOKEN_INFO_URL = "https://oauth.shippingbo.com/oauth/token/info"
+
+# A token is refreshed this many seconds before its expiry, so that it does not
+# expire between the check and the request.
+EXPIRY_MARGIN_SECONDS = 60
+
 
 @dataclass
 class TokenData:
@@ -14,6 +27,7 @@ class TokenData:
     refresh_token: str
     scope: str
     created_at: int | None
+
 
 def token_to_dict(token_data: TokenData) -> dict[str, Any]:
     """Convert TokenData to a dictionary."""
@@ -26,31 +40,50 @@ def token_to_dict(token_data: TokenData) -> dict[str, Any]:
         "created_at": token_data.created_at
     }
 
+
+def _token_from_response(payload: dict[str, Any]) -> TokenData:
+    created_at = payload.get("created_at")
+    return TokenData(
+        access_token=payload["access_token"],
+        token_type=payload["token_type"],
+        expires_in=payload["expires_in"],
+        refresh_token=payload["refresh_token"],
+        scope=payload["scope"],
+        created_at=int(created_at) if created_at is not None else int(time.time()),
+    )
+
+
 async def get_remaining_token_lifetime(token_data: TokenData) -> int:
     """Time remaining before the token expires. Returns -1 if the token is unknown or expired."""
     if token_data.created_at is None or token_data.expires_in is None:
-        return -1  # inconnu, à traiter comme expiré
+        return -1
     now = int(time.time())
     return (token_data.created_at + token_data.expires_in) - now
-    
-async def is_token_expired(token_data: TokenData, session: httpx.AsyncClient) -> bool:
-    """Check if the token has expired, en fetchant les métadonnées si besoin."""
-    
-    if token_data.created_at is None or token_data.expires_in is None:
-        token_info = await get_token_information(token_data.access_token, session)
-        if token_info:
-            scopes = token_info.get("scopes", [])
-            token_data.scope = " ".join(scopes) if isinstance(scopes, list) else str(scopes)
-            token_data.expires_in = int(token_info.get("expires_in_seconds", 0))
-            token_data.created_at = int(time.time())
-        else:
-            return True
 
-    return await get_remaining_token_lifetime(token_data) <= 0
+
+async def is_token_expired(token_data: TokenData, session: httpx.AsyncClient, info_url: str = DEFAULT_TOKEN_INFO_URL) -> bool:
+    """Whether the token is expired or about to expire.
+
+    When its age is unknown (``created_at`` is None, e.g. a token loaded from storage),
+    ShippingBo is asked through /oauth/token/info. A token it rejects counts as expired.
+    """
+    if token_data.created_at is None or token_data.expires_in is None:
+        try:
+            token_info = await get_token_information(token_data.access_token, session, url=info_url)
+        except (UnauthorizedError, BadRequestError):
+            return True
+        scopes = token_info.get("scopes", [])
+        token_data.scope = " ".join(scopes) if isinstance(scopes, list) else str(scopes)
+        # expires_in_seconds is the lifetime left at the time of the call.
+        token_data.expires_in = int(token_info.get("expires_in_seconds", 0))
+        token_data.created_at = int(time.time())
+
+    return await get_remaining_token_lifetime(token_data) <= EXPIRY_MARGIN_SECONDS
+
 
 async def get_token(auth_code: str, session: httpx.AsyncClient, config: ShippingBoConfig, headers: dict[str, Any] | None = None) -> TokenData | None:
     """
-    Get a valid access token, refreshing it if necessary.
+    Exchange an authorization code for an access token and a refresh token.
     Args:
         auth_code (str): The authorization code to use for obtaining the access token.
         session (httpx.AsyncClient): The HTTP client session to use for making the request.
@@ -70,43 +103,34 @@ async def get_token(auth_code: str, session: httpx.AsyncClient, config: Shipping
         'client_secret' : config.client_secret,
         'redirect_uri': config.redirect_uri
     }
-    
+
     response = await session.post(config.auth_url, json=payload, headers=headers)
 
     if response.status_code == 200:
-        token_data = response.json()
-    
-        token = TokenData(
-            access_token=token_data['access_token'],
-            token_type=token_data['token_type'],
-            expires_in=token_data['expires_in'],
-            refresh_token=token_data['refresh_token'],
-            scope=token_data['scope'],
-            created_at= token_data.get('created_at', int(time.time()))
-        )
-    
-        return token
-    else:
-        if response.status_code == 400:
-            raise BadRequestError(status_code=response.status_code, message=f"Bad request: {response.text}")
-        elif response.status_code == 401:
-            raise UnauthorizedError(status_code=response.status_code, message=f"Unauthorized access: {response.text}")
-        else:
-            raise AuthenticationError(f"Failed to get token: {response.status_code} - {response.text}")
-        
-async def refresh_token(refresh_token: str, 
-                        session: httpx.AsyncClient, 
-                        config: ShippingBoConfig, 
+        return _token_from_response(response.json())
+    if response.status_code == 400:
+        raise BadRequestError(status_code=response.status_code, message=f"Bad request: {response.text}")
+    if response.status_code == 401:
+        raise UnauthorizedError(status_code=response.status_code, message=f"Unauthorized access: {response.text}")
+    raise AuthenticationError(f"Failed to get token: {response.status_code} - {response.text}")
+
+
+async def refresh_token(refresh_token: str,
+                        session: httpx.AsyncClient,
+                        config: ShippingBoConfig,
                         headers: dict[str, Any] | None = None,
-                        on_refresh: Callable[[TokenData], Awaitable[None]] | None = None) -> TokenData: 
+                        on_refresh: Callable[[TokenData], Awaitable[None] | None] | None = None) -> TokenData:
     """
     Refresh the access token using the refresh token.
+
+    ShippingBo returns a new refresh token each time: the caller must keep it,
+    which is what ``on_refresh`` is for.
     Args:
         refresh_token (str): The refresh token to use for refreshing the access token.
         session (httpx.AsyncClient): The HTTP client session to use for making the request.
         config (ShippingBoConfig): The configuration object containing necessary parameters.
         headers (dict[str, Any] | None): Optional headers to include in the request.
-        on_refresh (Callable[[TokenData], Awaitable[None]] | None): Optional callback function to be called after a successful token refresh. The function should accept a TokenData object as its argument.
+        on_refresh (Callable[[TokenData], Awaitable[None] | None] | None): Optional callback, sync or async, called with the new TokenData after a successful refresh.
     Returns:
         TokenData: The new token data if the refresh is successful.
     Raises:
@@ -119,59 +143,39 @@ async def refresh_token(refresh_token: str,
         'client_secret': config.client_secret,
         'redirect_uri': config.redirect_uri
     }
-    
+
     response = await session.post(config.auth_url, json=payload, headers=headers)
-    if response.status_code == 200:
-        token_data = response.json()
-        if on_refresh is not None:
-            result = on_refresh(TokenData(
-                access_token=token_data['access_token'],
-                token_type=token_data['token_type'],
-                expires_in=token_data['expires_in'],
-                refresh_token=token_data['refresh_token'],
-                scope=token_data['scope'],
-                created_at=int(time.time())
-            ))
-            if inspect.isawaitable(result):
-                await result
-            
-        return TokenData(
-            access_token=token_data['access_token'],
-            token_type=token_data['token_type'],
-            expires_in=token_data['expires_in'],
-            refresh_token=token_data['refresh_token'],
-            scope=token_data['scope'],
-            created_at=int(time.time())
-        )
-    else:
+    if response.status_code != 200:
         raise TokenRefreshError(f"Failed to refresh token: {response.status_code} - {response.text}")
-    
-async def get_token_information(access_token: str, session: httpx.AsyncClient) -> dict[str, Any]:
+
+    token = _token_from_response(response.json())
+    if on_refresh is not None:
+        result = on_refresh(token)
+        if inspect.isawaitable(result):
+            await result
+    return token
+
+
+async def get_token_information(access_token: str, session: httpx.AsyncClient, url: str = DEFAULT_TOKEN_INFO_URL) -> dict[str, Any]:
     """
-    Get information about the access token.
+    Get information about the access token (GET /oauth/token/info).
     Args:
         access_token (str): The access token to get information about.
         session (httpx.AsyncClient): The HTTP client session to use for making the request.
-        config (ShippingBoConfig): The configuration object containing necessary parameters.
-        headers (dict[str, Any] | None): Optional headers to include in the request.
+        url (str): The token information endpoint.
     Returns:
-        dict[str, Any]: The token information if the request is successful.
+        dict[str, Any]: resource_owner_id, scopes, expires_in_seconds (lifetime left), application, created_at, resource_scope_id.
     Raises:
         BadRequestError: If the request is malformed or contains invalid parameters.
-        UnauthorizedError: If the request is unauthorized.
+        UnauthorizedError: If the token is invalid or expired.
         AuthenticationError: If there is an error obtaining the token information.
     """
-    auth_headers = {}
-    auth_headers['Authorization'] = f'Bearer {access_token}'
-    
-    response = await session.get(url="https://oauth.shippingbo.com/oauth/token/info", headers=auth_headers)
-    
+    response = await session.get(url=url, headers={'Authorization': f'Bearer {access_token}'})
+
     if response.status_code == 200:
         return response.json()
-    else:
-        if response.status_code == 400:
-            raise BadRequestError(status_code=response.status_code, message=f"Bad request: {response.text}")
-        elif response.status_code == 401:
-            raise UnauthorizedError(status_code=response.status_code, message=f"Unauthorized access: {response.text}")
-        else:
-            raise AuthenticationError(f"Failed to get token information: {response.status_code} - {response.text}")
+    if response.status_code == 400:
+        raise BadRequestError(status_code=response.status_code, message=f"Bad request: {response.text}")
+    if response.status_code == 401:
+        raise UnauthorizedError(status_code=response.status_code, message=f"Unauthorized access: {response.text}")
+    raise AuthenticationError(f"Failed to get token information: {response.status_code} - {response.text}")

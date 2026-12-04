@@ -1,5 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
-from typing import List, Optional, Literal, Any
+from pydantic import BaseModel, Field
 
 class ShippingMethod(BaseModel):
     id: int = Field(..., description="The unique identifier for the shipping method.")

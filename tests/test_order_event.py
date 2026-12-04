@@ -1,22 +1,30 @@
-import pytest
 from shippingboapy.models.order_event import OrderEvent, OrderEventCreate
+from tests.helpers import API_URL, body
 
-@pytest.mark.asyncio
-async def test_get_order_event(mock_client):
-    order_event_id = 123
-    order_event = await mock_client.order_events.get(order_event_id)
-    assert order_event is not None
-    assert isinstance(order_event, OrderEvent)
 
-@pytest.mark.asyncio
-async def test_create_order_event(mock_client):
-    order_event_create = OrderEventCreate(
-        order_id=str(123),
-        title="Order Shipped",
-        message="Order status changed to 'shipped'.",
-        display_ps_enabled=True,
-        level="info"
+async def test_get_order_event(httpx_mock, client):
+    httpx_mock.add_response(
+        method="GET",
+        url=f"{API_URL}/order_events/3",
+        json={"order_event": {"id": 3, "order_id": 123, "level": "info", "title": "Note"}},
     )
-    order_event = await mock_client.order_events.create(order_event_create)
-    assert order_event is not None
-    assert isinstance(order_event, OrderEvent)
+
+    event = await client.order_events.get(3)
+
+    assert isinstance(event, OrderEvent)
+    assert event.title == "Note"
+
+
+async def test_create_order_event(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/order_events", json={"order_event": {"id": 3, "order_id": 123}})
+
+    event = await client.order_events.create(OrderEventCreate(level="info", message="Stock reserved", order_id=123, title="Hexagon"))
+
+    assert event.id == 3
+    assert body(httpx_mock.get_request()) == {
+        "display_ps_enabled": False,
+        "level": "info",
+        "message": "Stock reserved",
+        "order_id": 123,
+        "title": "Hexagon",
+    }

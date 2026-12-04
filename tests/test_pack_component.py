@@ -1,56 +1,33 @@
-import pytest
 from shippingboapy.models.pack_component import PackComponent, PackComponentCreate
+from tests.helpers import API_URL, body
 
-@pytest.mark.asyncio
-async def test_create_pack_component(mock_client):
-    pack_component_create = PackComponentCreate(
-        component_product_id=123,
-        pack_product_id=456,
-        quantity=2,
-    )
-    
-    created_pack_component = await mock_client.pack_components.create(pack_component_create, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert created_pack_component is not None
-    assert isinstance(created_pack_component, PackComponent)
-    assert isinstance(created_pack_component.component_product_id, int)
-    assert isinstance(created_pack_component.pack_product_id, int)
-    assert isinstance(created_pack_component.quantity, int)
-
-@pytest.mark.asyncio
-async def test_get_pack_component(mock_client):
-    pack_component_id = 123
-    pack_component = await mock_client.pack_components.get(pack_component_id, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert pack_component is not None
-    assert isinstance(pack_component, PackComponent)
-    assert isinstance(pack_component.id, int)
+COMPONENT = {"id": 1, "pack_product_id": 10, "component_product_id": 20, "quantity": 2}
 
 
-@pytest.mark.asyncio
-async def test_update_pack_component(mock_client):
-    pack_component_id = 123
-    pack_component_update = PackComponent(
-        id=pack_component_id,
-        component_product_id=123,
-        pack_product_id=456,
-        quantity=2,
-    )
-    
-    updated_pack_component = await mock_client.pack_components.update(pack_component_id, pack_component_update, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert updated_pack_component is not None
-    assert isinstance(updated_pack_component, PackComponent)
-    assert isinstance(updated_pack_component.id, int)
-    assert isinstance(updated_pack_component.component_product_id, int)
-    assert isinstance(updated_pack_component.pack_product_id, int)
-    assert isinstance(updated_pack_component.quantity, int)
+async def test_create(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/pack_components", json={"pack_component": COMPONENT})
 
-@pytest.mark.asyncio
-async def test_delete_pack_component(mock_client):
-    pack_component_id = 123
-    deleted_pack_component = await mock_client.pack_components.delete(pack_component_id, headers={"Prefer": "code=200, dynamic=true"})
-    
-    assert deleted_pack_component is not None
-    assert isinstance(deleted_pack_component, PackComponent)
-    assert isinstance(deleted_pack_component.id, int)
+    component = await client.pack_components.create(PackComponentCreate(pack_product_id=10, component_product_id=20, quantity=2))
+
+    assert component == PackComponent(**COMPONENT)
+    assert body(httpx_mock.get_request()) == {"component_product_id": 20, "pack_product_id": 10, "quantity": 2}
+
+
+async def test_get(httpx_mock, client):
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/pack_components/1", json={"pack_component": COMPONENT})
+
+    assert (await client.pack_components.get(1)).quantity == 2
+
+
+async def test_update(httpx_mock, client):
+    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/pack_components/1", json={"pack_component": {**COMPONENT, "quantity": 4}})
+
+    component = await client.pack_components.update(1, PackComponent(**{**COMPONENT, "quantity": 4}))
+
+    assert component.quantity == 4
+
+
+async def test_delete(httpx_mock, client):
+    httpx_mock.add_response(method="DELETE", url=f"{API_URL}/pack_components/1", status_code=204)
+
+    await client.pack_components.delete(1)
