@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- A token loaded from storage was refreshed on its first request even when still valid: `/oauth/token/info` answers `expires_in` and `scope`, not the documented `expires_in_seconds` and `scopes`. Both spellings are read now; `expires_in: null` means a token that does not expire.
+- `Client._sync_token_info()` no longer fails with a `KeyError` on the real answer.
+- Order items were sent with `product_reference` and `product_ean13` (`OrderItemCreate`, `OrderItemUpdate`): the API expects `product_ref` and `product_ean`, and silently ignores unknown fields, so an order item was created without its reference and never matched to a product. The field names are unchanged in Python (`product_ref`, `product_ean`).
+- `orders.update_order_items()` sent `PATCH`, which the API answers with 404: it sends `POST /orders/{id}/update_order_items` now.
+- `orders.add_order_item()` called `/orders/{id}/add_order_item`, which does not exist: it calls `POST /orders/{id}/order_items` now, and validates a dict with `OrderItemCreate` (a new item has no `id` yet; `source`, `source_ref` and prices are accepted).
+
 ## 0.2.0
 
 A reliability release: token lifecycle, retries, a shared resource layer, a synchronous client and webhook verification. It contains **breaking changes**, listed first.

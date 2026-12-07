@@ -49,7 +49,7 @@ def order_create() -> OrderCreate:
         shipping_address_id=42,
         source="Hexagon",
         source_ref="HX-1",
-        order_items_attributes=[OrderItemCreate(title="Widget", quantity=1, price_tax_included_cents=1000)],
+        order_items_attributes=[OrderItemCreate(title="Widget", quantity=1, price_tax_included_cents=1000, product_ref="SKU-1")],
     )
 
 
@@ -125,7 +125,7 @@ async def test_create_order(httpx_mock, client):
     assert sent["origin_ref"] == "HX-1"
     assert sent["origin_created_at"] == "2024-05-01T10:00:00Z"
     assert sent["shipping_address_id"] == 42
-    assert sent["order_items_attributes"] == [{"title": "Widget", "quantity": 1, "price_tax_included_cents": 1000}]
+    assert sent["order_items_attributes"] == [{"title": "Widget", "quantity": 1, "price_tax_included_cents": 1000, "product_ref": "SKU-1"}]
 
 
 async def test_create_order_from_dict(httpx_mock, client):
@@ -194,17 +194,38 @@ async def test_get_suborders(httpx_mock, client):
 
 
 async def test_update_order_items(httpx_mock, client):
-    httpx_mock.add_response(method="PATCH", url=f"{API_URL}/orders/123/update_order_items", json={"order": ORDER})
+    # POST, as the API reference says (PATCH answers 404)
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/update_order_items", json={"order": ORDER})
 
     await client.orders.update_order_items(123, [OrderItemUpdate(id=9, quantity=3), {"id": 10, "quantity": 1}])
 
     assert body(httpx_mock.get_request()) == {"order_items": [{"id": 9, "quantity": 3}, {"id": 10, "quantity": 1}]}
 
 
-async def test_add_order_item(httpx_mock, client):
-    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/add_order_item", json={"order": ORDER})
+async def test_update_order_items_sends_the_api_field_names(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/update_order_items", json={"order": ORDER})
 
-    order = await client.orders.add_order_item(123, {"id": 11, "title": "Extra", "quantity": 1})
+    await client.orders.update_order_items(123, [OrderItemUpdate(id=9, product_ref="SKU-1", product_ean="3012345678902")])
+
+    assert body(httpx_mock.get_request()) == {"order_items": [{"id": 9, "product_ref": "SKU-1", "product_ean": "3012345678902"}]}
+
+
+async def test_add_order_item(httpx_mock, client):
+    httpx_mock.add_response(method="POST", url=f"{API_URL}/orders/123/order_items", json={"order": ORDER})
+
+    order = await client.orders.add_order_item(123, {"title": "Extra", "quantity": 1, "product_ref": "SKU-2", "source": "Hexagon"})
 
     assert isinstance(order, Order)
-    assert body(httpx_mock.get_request()) == {"id": 11, "title": "Extra", "quantity": 1}
+    # a new item has no id yet
+    assert body(httpx_mock.get_request()) == {"title": "Extra", "quantity": 1, "product_ref": "SKU-2", "source": "Hexagon"}
+
+
+def test_order_item_models_use_the_api_field_names():
+    """ShippingBo silently ignores unknown fields: product_reference / product_ean13 left the item
+    without a reference, never matched to a product."""
+    create = OrderItemCreate(product_ref="SKU-1", product_ean="3012345678902").model_dump(by_alias=True, exclude_none=True)
+    update = OrderItemUpdate(id=1, product_ref="SKU-1", product_ean="3012345678902").model_dump(by_alias=True, exclude_none=True)
+    assert create == {"product_ref": "SKU-1", "product_ean": "3012345678902"}
+    assert update == {"id": 1, "product_ref": "SKU-1", "product_ean": "3012345678902"}
+    # read back from an API answer
+    assert OrderItemUpdate.model_validate({"id": 1, "product_ref": "SKU-1"}).product_ref == "SKU-1"

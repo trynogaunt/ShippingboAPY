@@ -1,13 +1,12 @@
 import asyncio
 import logging
-import time
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Protocol
 
 import httpx
 
-from shippingboapy.auth import TokenData, get_token, get_token_information, is_token_expired, refresh_token
+from shippingboapy.auth import TokenData, apply_token_information, get_token, get_token_information, is_token_expired, refresh_token
 from shippingboapy.config import ShippingBoConfig
 from shippingboapy.exceptions import (
     AuthenticationError,
@@ -271,9 +270,7 @@ class Client:
         if self.token is None:
             raise AuthenticationError("No token to sync.")
         info = await get_token_information(self.token.access_token, self.session, url=self.config.token_info_url)
-        self.token.expires_in = info["expires_in_seconds"]
-        self.token.scope = " ".join(info["scopes"]) if isinstance(info["scopes"], list) else info["scopes"]
-        self.token.created_at = int(time.time())
+        apply_token_information(self.token, info)
 
     async def _do_refresh(self) -> None:
         """Refresh the token. Must be called with self._refresh_lock held."""

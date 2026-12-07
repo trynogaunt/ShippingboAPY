@@ -61,7 +61,7 @@ async def test_get_token_errors(httpx_mock, config, status, error):
 
 
 async def test_get_token_information(httpx_mock):
-    info = {"resource_owner_id": 1, "scopes": ["order"], "expires_in_seconds": 1200}
+    info = {"resource_owner_id": 1, "scope": ["order"], "expires_in": 1200}
     httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json=info)
 
     async with httpx.AsyncClient() as session:

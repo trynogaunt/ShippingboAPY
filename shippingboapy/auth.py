@@ -61,6 +61,29 @@ async def get_remaining_token_lifetime(token_data: TokenData) -> int:
     return (token_data.created_at + token_data.expires_in) - now
 
 
+# Lifetime given to a token ShippingBo reports as non-expiring (expires_in: null).
+NON_EXPIRING_LIFETIME = 10 * 365 * 24 * 3600
+
+
+def apply_token_information(token_data: TokenData, token_info: dict[str, Any]) -> None:
+    """Align ``token_data`` on a /oauth/token/info answer: lifetime left and scopes.
+
+    ShippingBo answers ``expires_in`` (lifetime left, in seconds) and ``scope``; its documentation
+    names them ``expires_in_seconds`` and ``scopes``, which are read as a fallback. A token with no
+    lifetime at all counts as expired; ``expires_in: null`` means a token that does not expire.
+    """
+    for key in ("expires_in", "expires_in_seconds"):
+        if key in token_info:
+            left = token_info[key]
+            token_data.expires_in = NON_EXPIRING_LIFETIME if left is None else int(left)
+            break
+    else:
+        token_data.expires_in = 0
+    scopes = token_info.get("scope", token_info.get("scopes", []))
+    token_data.scope = " ".join(scopes) if isinstance(scopes, list) else str(scopes or "")
+    token_data.created_at = int(time.time())
+
+
 async def is_token_expired(token_data: TokenData, session: httpx.AsyncClient, info_url: str = DEFAULT_TOKEN_INFO_URL) -> bool:
     """Whether the token is expired or about to expire.
 
@@ -72,11 +95,7 @@ async def is_token_expired(token_data: TokenData, session: httpx.AsyncClient, in
             token_info = await get_token_information(token_data.access_token, session, url=info_url)
         except (UnauthorizedError, BadRequestError):
             return True
-        scopes = token_info.get("scopes", [])
-        token_data.scope = " ".join(scopes) if isinstance(scopes, list) else str(scopes)
-        # expires_in_seconds is the lifetime left at the time of the call.
-        token_data.expires_in = int(token_info.get("expires_in_seconds", 0))
-        token_data.created_at = int(time.time())
+        apply_token_information(token_data, token_info)
 
     return await get_remaining_token_lifetime(token_data) <= EXPIRY_MARGIN_SECONDS
 
@@ -164,7 +183,7 @@ async def get_token_information(access_token: str, session: httpx.AsyncClient, u
         session (httpx.AsyncClient): The HTTP client session to use for making the request.
         url (str): The token information endpoint.
     Returns:
-        dict[str, Any]: resource_owner_id, scopes, expires_in_seconds (lifetime left), application, created_at, resource_scope_id.
+        dict[str, Any]: resource_owner_id, scope, expires_in (lifetime left, in seconds), application, created_at.
     Raises:
         BadRequestError: If the request is malformed or contains invalid parameters.
         UnauthorizedError: If the token is invalid or expired.
