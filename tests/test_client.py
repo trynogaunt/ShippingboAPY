@@ -217,8 +217,14 @@ async def test_transport_error_is_retried_for_get(httpx_mock, client):
 # --- token lifecycle ---------------------------------------------------------
 
 
+# what ShippingBo really answers on /oauth/token/info (checked on 2026-12-04; the documentation
+# names the fields expires_in_seconds and scopes)
+REAL_TOKEN_INFO = {"resource_owner_id": 7817, "scope": ["order"], "expires_in": 1200,
+                   "application": {"id": 976, "uid": "uid"}, "created_at": 1796392469}
+
+
 async def test_unknown_token_age_is_checked_once(httpx_mock, fresh_client):
-    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json={"scopes": ["order"], "expires_in_seconds": 1200})
+    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json=REAL_TOKEN_INFO)
     httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/1", json={}, is_reusable=True)
 
     await fresh_client._request("GET", "orders/1")
@@ -227,6 +233,43 @@ async def test_unknown_token_age_is_checked_once(httpx_mock, fresh_client):
     assert fresh_client.token.expires_in == 1200
     assert fresh_client.token.scope == "order"
     assert [r.url.path for r in httpx_mock.get_requests()] == ["/oauth/token/info", "/orders/1", "/orders/1"]
+
+
+async def test_documented_token_info_fields_are_read_too(httpx_mock, fresh_client):
+    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json={"scopes": ["order"], "expires_in_seconds": 1200})
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/1", json={})
+
+    await fresh_client._request("GET", "orders/1")
+
+    assert (fresh_client.token.expires_in, fresh_client.token.scope) == (1200, "order")
+    assert [r.url.path for r in httpx_mock.get_requests()] == ["/oauth/token/info", "/orders/1"]
+
+
+async def test_token_info_without_lifetime_counts_as_expired(httpx_mock, fresh_client):
+    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json={"scope": ["order"]})
+    httpx_mock.add_response(method="POST", url=AUTH_URL, json=token_payload())
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/1", json={})
+
+    await fresh_client._request("GET", "orders/1")
+
+    assert [r.url.path for r in httpx_mock.get_requests()] == ["/oauth/token/info", "/oauth/token", "/orders/1"]
+
+
+async def test_non_expiring_token_is_not_refreshed(httpx_mock, fresh_client):
+    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json={**REAL_TOKEN_INFO, "expires_in": None})
+    httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/1", json={})
+
+    await fresh_client._request("GET", "orders/1")
+
+    assert [r.url.path for r in httpx_mock.get_requests()] == ["/oauth/token/info", "/orders/1"]
+
+
+async def test_sync_token_info_reads_the_real_answer(httpx_mock, fresh_client):
+    httpx_mock.add_response(method="GET", url=TOKEN_INFO_URL, json=REAL_TOKEN_INFO)
+
+    await fresh_client._sync_token_info()
+
+    assert (fresh_client.token.expires_in, fresh_client.token.scope) == (1200, "order")
 
 
 async def test_unknown_expired_token_is_refreshed(httpx_mock, fresh_client):
@@ -510,7 +553,7 @@ async def test_token_about_to_expire_is_refreshed(httpx_mock, client):
 
 async def test_token_info_url_comes_from_config(httpx_mock, fresh_client):
     fresh_client.set_config(token_info_url="https://oauth.example.test/oauth/token/info")
-    httpx_mock.add_response(method="GET", url="https://oauth.example.test/oauth/token/info", json={"scopes": [], "expires_in_seconds": 600})
+    httpx_mock.add_response(method="GET", url="https://oauth.example.test/oauth/token/info", json={"scope": [], "expires_in": 600})
     httpx_mock.add_response(method="GET", url=f"{API_URL}/orders/1", json={})
 
     await fresh_client._request("GET", "orders/1")

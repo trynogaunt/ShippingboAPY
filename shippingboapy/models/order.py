@@ -57,7 +57,7 @@ class CarrierService(BaseModel):
 class OrderItemUpdate(BaseModel):
     id: float = Field(..., alias="id", description="The unique identifier of the order item to update.")
     product_ean: Optional[str] = Field(None, alias="product_ean", description="The EAN13 code of the product associated with the order item, if applicable.")
-    product_ref: Optional[str] = Field(None, alias="product_reference", description="The reference of the product associated with the order item, if applicable.")
+    product_ref: Optional[str] = Field(None, alias="product_ref", description="The reference of the product associated with the order item, if applicable.")
     product_source: Optional[str] = Field(None, alias="product_source", description="The source of the product information for the order item (e.g., user_ref, ean13).")
     product_source_ref: Optional[str] = Field(None, alias="product_source_ref", description="The reference value of the product source for the order item (e.g., the user_ref or ean13 value).")
     quantity: Optional[int] = Field(None, alias="quantity", description="The quantity of the product in the order item.")
@@ -89,8 +89,8 @@ class OrderItemCreate(BaseModel):
     id: Optional[float] = Field(None, alias="id", description="The unique identifier of the order item.") # Fuck off why id is a float
     price_tax_included_cents: Optional[int] = Field(None, alias="price_tax_included_cents", description="The price of the order item including tax, in cents.")
     price_tax_included_currency: Optional[str] = Field(None, alias="price_tax_included_currency", description="The currency of the price including tax for the order item.")
-    product_ean: Optional[str] = Field(None, alias="product_ean13", description="The EAN13 code of the product associated with the order item, if applicable.")
-    product_ref: Optional[str] = Field(None, alias="product_reference", description="The reference of the product associated with the order item, if applicable.")
+    product_ean: Optional[str] = Field(None, alias="product_ean", description="The EAN13 code of the product associated with the order item, if applicable.")
+    product_ref: Optional[str] = Field(None, alias="product_ref", description="The reference of the product associated with the order item, if applicable.")
     product_source: Optional[str] = Field(None, alias="product_source", description="The source of the product information for the order item (e.g., user_ref, ean13).")
     product_source_ref: Optional[str] = Field(None, alias="product_source_ref", description="The reference value of the product source for the order item (e.g., the user_ref or ean13 value).")
     quantity: Optional[int] = Field(None, alias="quantity", description="The quantity of the product in the order item.")

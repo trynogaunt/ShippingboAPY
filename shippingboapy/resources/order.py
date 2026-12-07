@@ -6,6 +6,7 @@ from typing import Any
 from shippingboapy.models.order import (
     Order,
     OrderCreate,
+    OrderItemCreate,
     OrderItemUpdate,
     OrderListItem,
     OrderUpdate,
@@ -48,14 +49,14 @@ class OrderResource(Gettable[Order], Listable[OrderListItem], Creatable[OrderCre
         return await self._get_many(f"{self._path}/{order_id}/suborders", model=Suborder)
 
     async def update_order_items(self, order_id: int | str, order_items: list[OrderItemUpdate | Mapping[str, Any]]) -> Order:
-        """Update items of an order."""
+        """Update items of an order (POST /orders/{id}/update_order_items, each item with its id)."""
         items = [
             (OrderItemUpdate.model_validate(dict(item)) if isinstance(item, Mapping) else item)
             .model_dump(by_alias=True, exclude_none=True, mode="json")
             for item in order_items
         ]
-        return await self._send("PATCH", f"{self._path}/{order_id}/update_order_items", {"order_items": items})
+        return await self._send("POST", f"{self._path}/{order_id}/update_order_items", {"order_items": items})
 
-    async def add_order_item(self, order_id: int | str, order_item: OrderItemUpdate | Mapping[str, Any]) -> Order:
-        """Add an item to an order."""
-        return await self._send("POST", f"{self._path}/{order_id}/add_order_item", order_item, body_model=OrderItemUpdate)
+    async def add_order_item(self, order_id: int | str, order_item: OrderItemCreate | OrderItemUpdate | Mapping[str, Any]) -> Order:
+        """Add an item to an order (POST /orders/{id}/order_items). A new item has no id yet."""
+        return await self._send("POST", f"{self._path}/{order_id}/order_items", order_item, body_model=OrderItemCreate)
